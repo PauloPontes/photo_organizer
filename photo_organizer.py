@@ -2,6 +2,7 @@ import os
 import shutil
 import hashlib
 import threading
+import sqlite3
 import customtkinter as ctk
 from tkinter import filedialog
 from PIL import Image
@@ -23,7 +24,24 @@ class PhotoOrganizerApp(ctk.CTk):
         self.repo_dir = ctk.StringVar()
         self.method_var = ctk.StringVar(value="Hash Exato (SHA-256)")
         
+        self.db_path = "cache.db"
+        self.init_db()
+        
         self.setup_ui()
+        
+    def init_db(self):
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS file_cache (
+                filepath TEXT PRIMARY KEY,
+                mtime REAL,
+                hash_exact TEXT,
+                hash_sim TEXT
+            )
+        ''')
+        conn.commit()
+        conn.close()
         
     def setup_ui(self):
         # Title
@@ -133,18 +151,60 @@ class PhotoOrganizerApp(ctk.CTk):
         repo_hashes = set()
         
         total_repo = len(repo_images)
+        cache_hits = 0
+        
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        
         for i, filepath in enumerate(repo_images):
-            h = self.get_image_phash(filepath) if use_similarity else self.get_file_hash(filepath)
+            try:
+                mtime = os.path.getmtime(filepath)
+            except Exception:
+                continue
+                
+            cursor.execute("SELECT mtime, hash_exact, hash_sim FROM file_cache WHERE filepath = ?", (filepath,))
+            row = cursor.fetchone()
+            
+            h = None
+            if row and row[0] == mtime:
+                # Hit no cache
+                if use_similarity and row[2]:
+                    h = row[2]
+                elif not use_similarity and row[1]:
+                    h = row[1]
+                    
+            if h:
+                cache_hits += 1
+            else:
+                # Calcula o hash
+                h = self.get_image_phash(filepath) if use_similarity else self.get_file_hash(filepath)
+                if h:
+                    if row:
+                        if use_similarity:
+                            cursor.execute("UPDATE file_cache SET mtime=?, hash_sim=? WHERE filepath=?", (mtime, h, filepath))
+                        else:
+                            cursor.execute("UPDATE file_cache SET mtime=?, hash_exact=? WHERE filepath=?", (mtime, h, filepath))
+                    else:
+                        if use_similarity:
+                            cursor.execute("INSERT INTO file_cache (filepath, mtime, hash_sim) VALUES (?, ?, ?)", (filepath, mtime, h))
+                        else:
+                            cursor.execute("INSERT INTO file_cache (filepath, mtime, hash_exact) VALUES (?, ?, ?)", (filepath, mtime, h))
+            
             if h:
                 repo_hashes.add(h)
             
             if (i + 1) % 100 == 0:
+                conn.commit()
                 self.log(f"Escaneando repositório: {i + 1} de {total_repo} arquivos processados...")
             
             if i % 10 == 0: # Update progress periodically
                 self.progress_bar.set((i + 1) / total_repo * 0.5) # First 50% for repo scanning
         
+        conn.commit()
+        conn.close()
+        
         self.log(f"[+] Total de arquivos escaneados no repositório: {total_repo}")
+        self.log(f"[+] Arquivos carregados instantaneamente do cache: {cache_hits}")
         self.log(f"[+] Foram encontradas {len(repo_hashes)} assinaturas únicas.")
         
         self.log(f"\n[*] Escaneando pasta de entrada: {input_path} ...")
