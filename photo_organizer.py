@@ -138,10 +138,14 @@ class PhotoOrganizerApp(ctk.CTk):
             if h:
                 repo_hashes.add(h)
             
+            if (i + 1) % 100 == 0:
+                self.log(f"Escaneando repositório: {i + 1} de {total_repo} arquivos processados...")
+            
             if i % 10 == 0: # Update progress periodically
                 self.progress_bar.set((i + 1) / total_repo * 0.5) # First 50% for repo scanning
         
-        self.log(f"[+] Repositório escaneado. {len(repo_hashes)} assinaturas únicas encontradas em {total_repo} arquivos.")
+        self.log(f"[+] Total de arquivos escaneados no repositório: {total_repo}")
+        self.log(f"[+] Foram encontradas {len(repo_hashes)} assinaturas únicas.")
         
         self.log(f"\n[*] Escaneando pasta de entrada: {input_path} ...")
         input_images = self.get_all_images(input_path)
